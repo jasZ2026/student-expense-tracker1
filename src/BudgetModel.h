@@ -25,6 +25,14 @@ struct Expense {
     QString category;  // trimmed; empty means uncategorized (saved before categories existed)
 };
 
+struct DailySpendingAllowance {
+    enum class Status { Active, NotStarted, Ended, Ambiguous };
+    Status status = Status::Active;
+    DecimalCents remainingCents;
+    // Keep the exact numerator and denominator; daily division may repeat forever.
+    qint64 daysLeft = 0;
+};
+
 class BudgetModel {
 public:
     // Rejects a budget whose category (trimmed, any case) already has a budget on any of
@@ -87,6 +95,9 @@ public:
     bool removeExpense(qsizetype index, QString *error = nullptr);
     const DecimalCents &totalSpendingCents() const { return spendingCents_; }
     DecimalCents remainingBudgetCents() const;
+    // Expenses count only in this category/period and through today. No stored money changes.
+    std::optional<DailySpendingAllowance> dailySpendingAllowance(qsizetype budgetIndex,
+                                                               const QDate &today) const;
 
 private:
     // The rules every budget must pass; otherBudgetsCents is the total it is added to.
