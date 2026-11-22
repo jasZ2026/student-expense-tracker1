@@ -32,13 +32,124 @@ QString formatMoney(const DecimalCents &cents) {
 QString formatDate(const QDate &date) {
     return date.toString(QStringLiteral("MMM d, yyyy"));
 }
+
+// Long division using bounded additions, so even a large day count cannot overflow.
+int divideDigit(quint64 &remainder, int digit, quint64 divisor) {
+    const quint64 previous = remainder;
+    remainder = 0;
+    int quotient = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (remainder >= divisor - previous) {
+            remainder -= divisor - previous;
+            ++quotient;
+        } else {
+            remainder += previous;
+        }
+    }
+    for (int i = 0; i < digit; ++i) {
+        if (remainder == divisor - 1) {
+            remainder = 0;
+            ++quotient;
+        } else {
+            ++remainder;
+        }
+    }
+    return quotient;
 }
 
-BudgetController::BudgetController(BudgetModel &model) : model_(model) {}
+QString formatDailyAverage(const DecimalCents &remaining, qint64 days) {
+    const QString dollars = remaining.toDollarsString();
+    const qsizetype point = dollars.indexOf(QLatin1Char('.'));
+    const QString whole = point < 0 ? dollars : dollars.left(point);
+    const QString fraction = point < 0 ? QString() : dollars.mid(point + 1);
+    const quint64 divisor = static_cast<quint64>(days);
+    quint64 remainder = 0;
+    QString quotient;
+    QString decimal;
+    for (QChar digit : whole)
+        quotient += QChar('0' + divideDigit(remainder, digit.digitValue(), divisor));
+    for (QChar digit : fraction)
+        decimal += QChar('0' + divideDigit(remainder, digit.digitValue(), divisor));
+    while (quotient.size() > 1 && quotient.startsWith(QLatin1Char('0'))) quotient.remove(0, 1);
+
+    // A reduced denominator with only factors 2 and 5 has a terminating decimal.
+    quint64 reduced = divisor / std::gcd(divisor, remainder);
+    while (reduced % 2 == 0) reduced /= 2;
+    while (reduced % 5 == 0) reduced /= 5;
+    const bool approximate = reduced != 1;
+    if (approximate) {
+        while (decimal.size() < 2)
+            decimal += QChar('0' + divideDigit(remainder, 0, divisor));
+        // Only the guidance display is shortened; its exact ratio is in the tooltip.
+        decimal = decimal.left(2);
+        if (quotient == QStringLiteral("0") && decimal == QStringLiteral("00"))
+            return QStringLiteral("< $0.01/day");
+    } else {
+        while (remainder != 0)
+            decimal += QChar('0' + divideDigit(remainder, 0, divisor));
+        while (decimal.size() > 2 && decimal.endsWith(QLatin1Char('0'))) decimal.chop(1);
+        decimal = decimal.leftJustified(2, QLatin1Char('0'));
+    }
+    for (qsizetype i = quotient.size() - 3; i > 0; i -= 3)
+        quotient.insert(i, QLatin1Char(','));
+    return (approximate ? QStringLiteral("\u2248 $") : QStringLiteral("$")) + quotient +
+           QLatin1Char('.') + decimal + QStringLiteral("/day");
+}
+
+void setDailyAllowance(BudgetRow &row, const Budget &budget,
+                       const std::optional<DailySpendingAllowance> &allowance) {
+    if (!allowance) {
+        row.dailyAllowance = QStringLiteral("Unavailable");
+        row.allowanceDetail = QStringLiteral("A valid budget and current date are required.");
+        return;
+    }
+    switch (allowance->status) {
+    case DailySpendingAllowance::Status::NotStarted:
+        row.dailyAllowance = QStringLiteral("Not started");
+        row.allowanceDetail = QStringLiteral("Starts %1.").arg(formatDate(budget.startDate));
+        return;
+    case DailySpendingAllowance::Status::Ended:
+        row.dailyAllowance = QStringLiteral("Period ended");
+        row.allowanceDetail = QStringLiteral("Ended %1. %2 remaining in this budget period.")
+                                  .arg(formatDate(budget.endDate), formatMoney(allowance->remainingCents));
+        return;
+    case DailySpendingAllowance::Status::Ambiguous:
+        row.dailyAllowance = QStringLiteral("Overlapping budgets");
+        row.allowanceDetail = QStringLiteral(
+            "Another budget for this category shares these dates. Resolve the overlap "
+            "before calculating a daily allowance so expenses are not counted twice.");
+        return;
+    case DailySpendingAllowance::Status::Active:
+        break;
+    }
+    if (allowance->remainingCents.isNegative()) {
+        row.dailyAllowance = QStringLiteral("Over budget");
+        row.allowanceDetail = QStringLiteral("Over budget by %1. No additional daily allowance.")
+                                  .arg(formatMoney(DecimalCents(0) - allowance->remainingCents));
+        return;
+    }
+    row.dailyAllowance = formatDailyAverage(allowance->remainingCents, allowance->daysLeft);
+    row.allowanceDetail = QStringLiteral(
+        "%1 remaining \u00b7 %2 %3 left, including today and the end date.\n"
+        "Exact daily average: %1 \u00f7 %2 %3.\n"
+        "Uses this category's expenses in this budget period up to today; "
+        "future and uncategorized expenses are excluded.\n"
+        "\u2248 marks a shortened estimate; stored balances are never rounded or changed.")
+                              .arg(formatMoney(allowance->remainingCents))
+                              .arg(allowance->daysLeft)
+                              .arg(allowance->daysLeft == 1 ? QStringLiteral("day")
+                                                           : QStringLiteral("days"));
+}
+}
+
+BudgetController::BudgetController(BudgetModel &model, std::function<QDate()> dateProvider)
+    : model_(model), dateProvider_(std::move(dateProvider)) {
+    if (!dateProvider_) dateProvider_ = QDate::currentDate;
+}
 
 void BudgetController::setDisplay(BudgetDisplay *display) {
     display_ = display;
-    if (display_) display_->showScreen(screen());
+    if (display_) showCurrentScreen(dateProvider_());
 }
 
 void BudgetController::setStore(BudgetStore *store) { store_ = store; }
@@ -54,11 +165,26 @@ bool BudgetController::loadSaved() {
             display_->showMessage(QStringLiteral("Saved data could not be loaded: ") + error, true);
         return false;
     }
-    if (display_) display_->showScreen(screen());
+    if (display_) showCurrentScreen(dateProvider_());
     return true;
 }
 
 BudgetScreen BudgetController::screen() const {
+    return screenForDate(dateProvider_());
+}
+
+void BudgetController::showCurrentScreen(const QDate &today) {
+    lastAllowanceDate_ = today;
+    if (display_) display_->showScreen(screenForDate(today));
+}
+
+void BudgetController::refreshDailyAllowances() {
+    const QDate today = dateProvider_();
+    if (!display_ || (lastAllowanceDate_ && *lastAllowanceDate_ == today)) return;
+    showCurrentScreen(today);
+}
+
+BudgetScreen BudgetController::screenForDate(const QDate &today) const {
     BudgetScreen result;
     result.totalBudget = formatMoney(DecimalCents(model_.totalCents()));
     result.totalSpending = formatMoney(model_.totalSpendingCents());
@@ -68,10 +194,12 @@ BudgetScreen BudgetController::screen() const {
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
     for (qsizetype index : shownBudgetOrder()) {
         const Budget &budget = model_.budgets().at(index);
-        result.budgets.append({budget.category, formatMoney(DecimalCents(budget.amountCents)),
-                               formatDate(budget.startDate) + QStringLiteral(" to ") +
-                                   formatDate(budget.endDate),
-                               usEnglish.toCurrencyString(budget.amountPerDay())});
+        BudgetRow row{budget.category, formatMoney(DecimalCents(budget.amountCents)),
+                       formatDate(budget.startDate) + QStringLiteral(" to ") +
+                           formatDate(budget.endDate),
+                       usEnglish.toCurrencyString(budget.amountPerDay()), {}, {}};
+        setDailyAllowance(row, budget, model_.dailySpendingAllowance(index, today));
+        result.budgets.append(row);
     }
 
     for (qsizetype index : shownExpenseOrder()) {
@@ -257,7 +385,7 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
     QString saveError;
     const bool saved = !store_ || store_->save(model_, &saveError);
     if (display_) {
-        display_->showScreen(screen());
+        showCurrentScreen(dateProvider_());
         if (saved)
             display_->showMessage(successMessage, false);
         else

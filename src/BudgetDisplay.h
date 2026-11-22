@@ -9,6 +9,8 @@ struct BudgetRow {
     QString total;
     QString period;
     QString perDay;
+    QString dailyAllowance;
+    QString allowanceDetail;
 };
 
 struct ExpenseRow {
