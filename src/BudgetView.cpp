@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QStyle>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -159,7 +160,7 @@ void alignColumns(QTableWidget *table, const QList<int> &moneyColumns) {
 BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     : QWidget(parent), controller_(controller) {
     setWindowTitle(QStringLiteral("SCU Student Budget"));
-    resize(840, 700);
+    resize(980, 740);
     QFont bodyFont = font();
     bodyFont.setPointSize(12);
     setFont(bodyFont);
@@ -264,14 +265,24 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     budgetSection->setSpacing(6);
     budgetSection->addWidget(makeLabel(QStringLiteral("Budgets"), 12, true));
     budgetsTable_ = makeTable({QStringLiteral("Category"), QStringLiteral("Total"),
-                               QStringLiteral("Period"), QStringLiteral("Per day")});
+                               QStringLiteral("Period"), QStringLiteral("Per day"),
+                               QStringLiteral("Daily allowance")});
     budgetsTable_->setAccessibleName(QStringLiteral("Budgets"));
-    alignColumns(budgetsTable_, {1, 3});
-    for (int col : {0, 1, 3})
+    alignColumns(budgetsTable_, {1, 3, 4});
+    for (int col : {0, 1, 3, 4})
         budgetsTable_->horizontalHeader()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
+    budgetsTable_->horizontalHeaderItem(3)->setToolTip(
+        QStringLiteral("The original budget divided by its full date range."));
+    budgetsTable_->horizontalHeaderItem(4)->setToolTip(QStringLiteral(
+        "The remaining amount for this category and period divided by days left, including today."));
     budgetsEmpty_ = makeEmptyState(budgetsTable_, QStringLiteral("No budgets yet"),
                                    QStringLiteral("Add your first budget above."));
     budgetSection->addWidget(budgetsTable_);
+    auto *allowanceHint = makeLabel(QStringLiteral(
+        "Daily allowance is a suggested daily average for the remaining days, including today. "
+        "Hover over it for the balance and calculation; \u2248 marks an estimate."), 11, false, true);
+    allowanceHint->setWordWrap(true);
+    budgetSection->addWidget(allowanceHint);
     layout->addLayout(budgetSection, 1);
 
     auto *expenseSection = new QVBoxLayout;
@@ -300,6 +311,16 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
             });
     connect(expensesTable_, &QTableWidget::itemSelectionChanged, this,
             [this, deleteExpense] { deleteExpense->setEnabled(selectedRow(expensesTable_) >= 0); });
+
+    // Refresh after midnight or laptop sleep, without redrawing on every timer tick.
+    auto *dayRefresh = new QTimer(this);
+    dayRefresh->setInterval(30000);
+    connect(dayRefresh, &QTimer::timeout, this, [this] { controller_.refreshDailyAllowances(); });
+    dayRefresh->start();
+    connect(qApp, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive) controller_.refreshDailyAllowances();
+            });
     applyAppearance();
 }
 
@@ -403,7 +424,10 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     budgetsTable_->setRowCount(screen.budgets.size());
     for (int row = 0; row < screen.budgets.size(); ++row) {
         const BudgetRow &budget = screen.budgets.at(row);
-        fillRow(budgetsTable_, row, {budget.category, budget.total, budget.period, budget.perDay});
+        fillRow(budgetsTable_, row, {budget.category, budget.total, budget.period, budget.perDay,
+                                    budget.dailyAllowance});
+        budgetsTable_->item(row, 4)->setToolTip(budget.allowanceDetail);
+        budgetsTable_->item(row, 4)->setData(Qt::AccessibleDescriptionRole, budget.allowanceDetail);
     }
     expensesTable_->setRowCount(screen.expenses.size());
     for (int row = 0; row < screen.expenses.size(); ++row) {
