@@ -6,6 +6,7 @@ A native Qt Widgets and C++ walking skeleton for CSCI 187, built on the [course 
 
 - Set an initial amount, start date, end date, and category for each budget, and update a budget's amount later.
 - View the combined budget total and each budget's amount per day.
+- View a daily spending allowance for each active budget, using its remaining amount and days left.
 - View categories in the budget list.
 - Reject negative amounts and end dates before start dates in the model.
 - Record expenses with an amount and a date (today by default) in the GUI.
@@ -19,6 +20,26 @@ The daily amount includes both the start and end dates. Meal-plan balance import
 - **Duplicate budgets.** Adding a budget for a category that already has one in an overlapping time frame doesn't create a second budget. The app tells you about the existing budget and lets you update it, choose another category, or cancel.
 - **Expense categories.** You can give each expense one of the budget categories, and the expense list shows it in a Category column. Expenses saved before categories existed show as Uncategorized.
 - **Upgrade backup.** The first time the app opens and upgrades a version 1 data file, it first copies the file to `budget.sqlite.v1-backup.sqlite` in the same folder. If that name already exists, it uses a timestamped name instead. It never replaces an existing backup.
+
+## Daily spending allowance
+
+The **Daily allowance** column shows a suggested daily average for each budget:
+
+```text
+remaining = this budget's amount - matching expenses recorded through today
+days left = days from today to the end date + 1
+daily allowance = remaining / days left
+```
+
+Both today and the end date count. Expenses must match the budget's category (trimmed and case-insensitive) and fall between its start date and today. Future-dated expenses, expenses outside the period, and uncategorized expenses are excluded from this per-budget calculation. The overall spending and remaining totals still include all recorded expenses, so those totals can differ from this period-specific allowance.
+
+For example, $200 remaining with five days left gives **$40.00/day**. Spending $20 today changes the suggestion to **$36.00/day**. Tomorrow, if nothing else is spent, it becomes **$45.00/day**. The existing **Per day** column continues to show the original budget divided by the whole period.
+
+Hover over an allowance for its exact remaining amount, day count, and calculation. Terminating daily averages retain all fractional digits. A repeating average such as $10 divided by three days is shown as **≈ $3.33/day**, with its exact ratio in the tooltip. The estimate uses the first two decimal digits without rounding up; a positive repeating average below one cent is shown as **< $0.01/day**. No estimate is written back into a balance or saved as an expense.
+
+Future budgets show **Not started**, expired budgets show **Period ended**, and negative remaining amounts show **Over budget** with the exact deficit in the tooltip. Old saved budgets whose category/date ranges overlap show **Overlapping budgets**, because their expenses cannot be assigned uniquely. The app refreshes allowances after successful budget or expense changes and checks for a new local date every 30 seconds and when it becomes active again. A date-only refresh does not save data or cancel a pending confirmation.
+
+The calculation is read-only; no database migration or new saved data is required. `tests/test_daily_allowance.cpp` covers the model rules, and `tests/test_daily_allowance_controller.cpp` covers display text, updates, precision, and date refreshes using a fixed test clock.
 
 ## Design diagrams
 
