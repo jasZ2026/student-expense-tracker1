@@ -1,6 +1,12 @@
-// This file exists solely to generate main() for the test binary.
-// No other test file should ever contain this #define — doctest allows
-// only one, and adding it to a second file causes a "duplicate main"
-// link error.
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+// Only this file defines doctest's implementation and the test runner's main().
+#define DOCTEST_CONFIG_IMPLEMENT
 #include "doctest.h"
+
+#include <QCoreApplication>
+
+int main(int argc, char **argv) {
+    // A stack lifetime lets Qt clean up SQL application state before global finalizers.
+    QCoreApplication app(argc, argv);
+    doctest::Context context(argc, argv);
+    return context.run();
+}

@@ -1,7 +1,7 @@
 // Author: Huy Tran
-// Shared helpers for the persistence tests: a QCoreApplication (the SQLite driver plugin
-// needs one), raw SQL access to a database file that bypasses BudgetStore, and a fake
-// display. Everything is inline so several test files can include this header.
+// Shared helpers for the persistence tests: check the test runner's QCoreApplication,
+// access a database file through raw SQL, and record controller output in a fake display.
+// Everything is inline so several test files can include this header.
 #pragma once
 
 #include "BudgetDisplay.h"
@@ -28,13 +28,9 @@
 
 namespace persistence_test {
 
-// One application object for the whole test binary, created on first use.
+// The runner owns the one application object; a helper must never create a second one.
 inline void ensureApp() {
-    static int argc = 1;
-    static char name[] = "test_build";
-    static char *argv[] = {name, nullptr};
-    static QCoreApplication app(argc, argv);
-    (void)app;
+    REQUIRE(QCoreApplication::instance() != nullptr);
 }
 
 // A temporary directory that holds database files.

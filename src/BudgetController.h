@@ -6,6 +6,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 
 // Forward-declared so the View, which includes this header, cannot reach Model types.
@@ -14,7 +15,8 @@ class BudgetStore;
 
 class BudgetController {
 public:
-    explicit BudgetController(BudgetModel &model);
+    explicit BudgetController(BudgetModel &model,
+                              std::function<QDate()> dateProvider = QDate::currentDate);
     // Non-owning. A non-null display is shown the current screen at once.
     void setDisplay(BudgetDisplay *display);
     // Non-owning and nullable. With a store set, every successful action is saved.
@@ -22,6 +24,8 @@ public:
     // Replaces the model with the saved data and shows it, or shows why it could not.
     bool loadSaved();
     BudgetScreen screen() const;
+    // A new local day changes the suggestion, without saving or cancelling a question.
+    void refreshDailyAllowances();
 
     // A budget that clashes with an existing one is not added: the display is asked what
     // to do, the request is kept, and this returns false.
@@ -43,6 +47,8 @@ public:
     bool resolveDelete(DeleteChoice choice);
 
 private:
+    BudgetScreen screenForDate(const QDate &today) const;
+    void showCurrentScreen(const QDate &today);
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage);
     // Model indices in the order the screen shows them, so a shown row maps to its item.
     QVector<qsizetype> shownBudgetOrder() const;
@@ -73,6 +79,8 @@ private:
     bool askDelete(const PendingDelete &candidate, const QString &question);
 
     BudgetModel &model_;
+    std::function<QDate()> dateProvider_;
+    std::optional<QDate> lastAllowanceDate_;
     BudgetDisplay *display_ = nullptr;
     BudgetStore *store_ = nullptr;
     std::optional<PendingBudget> pending_;
