@@ -27,6 +27,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -39,6 +40,7 @@ constexpr int kVisibleExpenseHistoryRows = 6;
 // Budgets table columns hidden in a compact window.
 constexpr int kPeriodColumn = 4;
 constexpr int kPlannedPerDayColumn = 5;
+constexpr int kDailyAllowanceColumn = 6;
 
 class ExpenseHistoryDelegate : public QStyledItemDelegate {
 public:
@@ -326,6 +328,13 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     feedback_->setWordWrap(true);
     feedback_->hide();
     layout->addWidget(feedback_);
+    // Recheck the local date after midnight or when the laptop wakes.
+    auto *dayRefresh = new QTimer(this);
+    connect(dayRefresh, &QTimer::timeout, this, [this] { controller_.refreshDailyAllowances(); });
+    dayRefresh->start(30000);
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) controller_.refreshDailyAllowances();
+    });
     applyAppearance();
 }
 
@@ -352,6 +361,8 @@ QWidget *BudgetView::makeHomePage() {
     balance->addWidget(remaining_);
     dailyAllowance_ = makeLabel(QString(), 12, false, true);
     dailyAllowance_->setTextFormat(Qt::PlainText);
+    dailyAllowance_->setToolTip(QStringLiteral(
+        "Total of the whole-cent daily limits after all expenses recorded for each active budget period."));
     balance->addWidget(dailyAllowance_);
     homeSummary_->addLayout(balance, 1);
 
@@ -533,18 +544,23 @@ QWidget *BudgetView::makeBudgetsPage() {
     auto *heading = new QHBoxLayout;
     heading->addWidget(makeLabel(QStringLiteral("Budgets"), 12, true));
     heading->addStretch();
-    heading->addWidget(makeLabel(QStringLiteral("Double-click a budget to see its expenses"), 11, false, true));
+    heading->addWidget(makeLabel(QStringLiteral("Double-click a budget for details"), 11, false, true));
     layout->addLayout(heading);
     budgetsTable_ = makeTable({QStringLiteral("Category"), QStringLiteral("Total"),
                                QStringLiteral("Spent"), QStringLiteral("Left"),
-                               QStringLiteral("Period"), QStringLiteral("Planned per day")});
+                               QStringLiteral("Period"), QStringLiteral("Planned per day"),
+                               QStringLiteral("Daily allowance")});
     budgetsTable_->setAccessibleName(QStringLiteral("Budgets"));
     // Size money columns to their text so four columns fit the narrowest window.
     budgetsTable_->horizontalHeader()->setMinimumSectionSize(0);
     budgetsTable_->viewport()->installEventFilter(this);
-    alignColumns(budgetsTable_, {1, 2, 3, 5});
-    for (int col : {0, 1, 2, 3, 5})
+    alignColumns(budgetsTable_, {1, 2, 3, kPlannedPerDayColumn, kDailyAllowanceColumn});
+    for (int col : {0, 1, 2, 3, kPlannedPerDayColumn, kDailyAllowanceColumn})
         budgetsTable_->horizontalHeader()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
+    budgetsTable_->horizontalHeaderItem(kPlannedPerDayColumn)->setToolTip(
+        QStringLiteral("The original budget divided by all days in the budget period."));
+    budgetsTable_->horizontalHeaderItem(kDailyAllowanceColumn)->setToolTip(
+        QStringLiteral("Balance after expenses through today divided by the days remaining, including today."));
     budgetsEmpty_ = makeEmptyState(budgetsTable_, QStringLiteral("No budgets yet"),
                                    QStringLiteral("Add your first budget above."));
     layout->addWidget(budgetsTable_, 1);
@@ -584,8 +600,12 @@ QWidget *BudgetView::makeBudgetDetailsPanel() {
     budgetDetailsPeriod_ = makeLabel(QString(), 11, false, true);
     budgetDetailsPeriod_->setWordWrap(true);  // the period and planned amount can outgrow a narrow window
     budgetDetailsTotal_ = makeLabel(QString(), 12, true);
+    budgetDetailsAllowance_ = makeLabel(QString(), 11);
+    budgetDetailsAllowance_->setTextFormat(Qt::PlainText);
+    budgetDetailsAllowance_->setWordWrap(true);
     summary->addWidget(budgetDetailsPeriod_);
     summary->addWidget(budgetDetailsTotal_);
+    summary->addWidget(budgetDetailsAllowance_);
     header->addLayout(summary, 1);
     auto *hideDetails = makeButton(QStringLiteral("Hide expenses"));
     connect(hideDetails, &QPushButton::clicked, this, [this] {
@@ -616,6 +636,7 @@ void BudgetView::toggleBudgetDetails(int row) {
     const auto details = controller_.budgetDetails(row);
     if (!details) return;
     expandedBudgetRow_ = row;
+    showAllowanceDetail(row);
     budgetDetailsPanel_->setTitle(QStringLiteral("Expenses for %1").arg(details->category));
     budgetDetailsPeriod_->setText(
         QStringLiteral("%1 · Planned %2 per day").arg(details->period, details->plannedPerDay));
@@ -641,6 +662,13 @@ void BudgetView::toggleBudgetDetails(int row) {
 void BudgetView::hideBudgetDetails() {
     expandedBudgetRow_ = -1;
     budgetDetailsPanel_->hide();
+}
+
+void BudgetView::showAllowanceDetail(int row) {
+    const auto *cell = budgetsTable_->item(row, kDailyAllowanceColumn);
+    budgetDetailsAllowance_->setText(QStringLiteral("Daily allowance through today: %1").arg(cell->text()));
+    budgetDetailsAllowance_->setToolTip(cell->toolTip());
+    budgetDetailsAllowance_->setAccessibleDescription(cell->toolTip());
 }
 
 QWidget *BudgetView::makeExpensesPage() {
@@ -903,21 +931,24 @@ bool BudgetView::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void BudgetView::fitBudgetColumns() {
-    // When all six columns are wider than the table, drop the two the details panel also
-    // shows and let the category take the spare width, instead of squeezing or scrolling.
+    // Move secondary columns into the details panel as the window gets narrower.
     QHeaderView *header = budgetsTable_->horizontalHeader();
     // QTableView hides this hint; the QAbstractItemView one is public and the same function.
     const QAbstractItemView *view = budgetsTable_;
     int needed = 0;
+    int compactWidth = 0;
     for (int col = 0; col < budgetsTable_->columnCount(); ++col) {
         // A hidden section's hint is 0, so keep the one from when it was last shown.
         if (!budgetsTable_->isColumnHidden(col))
             budgetHeaderHints_[col] = header->sectionSizeHint(col);
-        needed += qMax(view->sizeHintForColumn(col), budgetHeaderHints_[col]);
+        const int width = qMax(view->sizeHintForColumn(col), budgetHeaderHints_[col]);
+        needed += width;
+        if (col != kPeriodColumn && col != kPlannedPerDayColumn) compactWidth += width;
     }
     const bool narrow = needed > budgetsTable_->viewport()->width();
     budgetsTable_->setColumnHidden(kPeriodColumn, narrow);
     budgetsTable_->setColumnHidden(kPlannedPerDayColumn, narrow);
+    budgetsTable_->setColumnHidden(kDailyAllowanceColumn, compactWidth > budgetsTable_->viewport()->width());
     header->setSectionResizeMode(0, narrow ? QHeaderView::Stretch : QHeaderView::ResizeToContents);
 }
 
@@ -988,16 +1019,15 @@ void BudgetView::showHome(const BudgetScreen &screen) {
 void BudgetView::showScreen(const BudgetScreen &screen) {
     // A refresh can change the budget at a row index.
     hideBudgetDetails();
-    showHome(screen);
     budgetsTable_->setRowCount(screen.budgets.size());
     for (int row = 0; row < screen.budgets.size(); ++row) {
         const BudgetRow &budget = screen.budgets.at(row);
         fillRow(budgetsTable_, row, {budget.category, budget.total, budget.spent, budget.balance,
-                                     budget.period, budget.perDay});
+                                     budget.period, budget.perDay, {}});
         if (budget.overBudget) budgetsTable_->item(row, 3)->setForeground(negativeColor());
         if (budget.nearLimit) budgetsTable_->item(row, 3)->setForeground(warningColor());
     }
-    fitBudgetColumns();
+    showDateChange(screen);
     expensesTable_->setRowCount(screen.expenses.size());
     const int visibleExpenseRows = qMin(expensesTable_->rowCount(), kVisibleExpenseHistoryRows);
     expensesTable_->setFixedHeight(visibleExpenseRows > 0
@@ -1030,6 +1060,20 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     expensesTable_->setAccessibleDescription(screen.expenses.isEmpty()
         ? QStringLiteral("No expenses yet. Use the entry form to log one.")
         : QStringLiteral("Newest first. Select an expense to delete it."));
+}
+
+void BudgetView::showDateChange(const BudgetScreen &screen) {
+    // An open detail row and the editable budget form stay in place across midnight.
+    showHome(screen);
+    for (int row = 0; row < screen.budgets.size(); ++row) {
+        const auto &budget = screen.budgets.at(row);
+        auto *cell = budgetsTable_->item(row, kDailyAllowanceColumn);
+        cell->setText(budget.dailyAllowance);
+        cell->setToolTip(budget.allowanceDetail);
+        cell->setData(Qt::AccessibleDescriptionRole, budget.allowanceDetail);
+    }
+    if (expandedBudgetRow_ >= 0) showAllowanceDetail(expandedBudgetRow_);
+    fitBudgetColumns();
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {

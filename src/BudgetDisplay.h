@@ -14,6 +14,8 @@ struct BudgetRow {
     QString balance;  // "$8.85 left" or "$4.00 over"
     bool overBudget = false;
     bool nearLimit = false;  // at least 80% spent but not over
+    QString dailyAllowance;
+    QString allowanceDetail;
 };
 
 // A budget's current values, ready to fill the editing form.
@@ -75,6 +77,8 @@ class BudgetDisplay {
 public:
     virtual ~BudgetDisplay() = default;
     virtual void showScreen(const BudgetScreen &screen) = 0;
+    // A date change updates time-sensitive values even while a form or detail is open.
+    virtual void showDateChange(const BudgetScreen &screen) { showScreen(screen); }
     virtual void showMessage(const QString &text, bool isError) = 0;
     // Asks how to handle a budget that clashes with an existing one. The answer comes back
     // later through BudgetController::resolveBudgetConflict.

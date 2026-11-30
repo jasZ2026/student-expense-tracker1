@@ -27,6 +27,7 @@ public:
     explicit BudgetView(BudgetController &controller, QWidget *parent = nullptr);
 
     void showScreen(const BudgetScreen &screen) override;
+    void showDateChange(const BudgetScreen &screen) override;
     void showMessage(const QString &text, bool isError) override;
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
@@ -51,6 +52,7 @@ private:
     QWidget *makeExpensesPage();
     QWidget *makeBudgetDetailsPanel();
     void toggleBudgetDetails(int row);
+    void showAllowanceDetail(int row);
     void hideBudgetDetails();
     void fitBudgetColumns();
     void showHome(const BudgetScreen &screen);
@@ -94,10 +96,11 @@ private:
     QWidget *expensesEmpty_;
     QGroupBox *budgetDetailsPanel_;
     QLabel *budgetDetailsPeriod_;
+    QLabel *budgetDetailsAllowance_;
     QLabel *budgetDetailsTotal_;
     QTableWidget *budgetDetailsTable_;
     QWidget *budgetDetailsEmpty_;
     int expandedBudgetRow_ = -1;
-    std::array<int, 6> budgetHeaderHints_{};  // per budgets-table column, from fitBudgetColumns
+    std::array<int, 7> budgetHeaderHints_{};  // per budgets-table column, from fitBudgetColumns
     QPalette appearancePalette_;
 };
