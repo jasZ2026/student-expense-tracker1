@@ -57,6 +57,33 @@ TEST_CASE("saving an expense immediately pushes a recalculated daily allowance")
     CHECK(app.display.screens.back().remaining == QStringLiteral("$180.00"));
 }
 
+TEST_CASE("Budgets gives the through-today average while Home reserves future entries") {
+    AllowanceScreen app;
+    app.seedFood("100");
+    REQUIRE(app.controller.addExpense("18.125", app.today, "Food"));
+    REQUIRE(app.controller.addExpense("10", app.today.addDays(1), "Food"));
+
+    const auto screen = app.controller.screen();
+    REQUIRE(screen.budgets.size() == 1);
+    CHECK(screen.budgets.front().dailyAllowance == "$16.375/day");
+    CHECK(screen.budgets.front().allowanceDetail.contains("$81.875"));
+    REQUIRE(screen.activeBudgets.size() == 1);
+    CHECK(screen.activeBudgets.front().dailyAllowance == "$14.37/day");
+    CHECK(screen.dailyAllowance == "$14.37/day");
+}
+
+TEST_CASE("editing a budget's category and end date updates its daily guidance") {
+    AllowanceScreen app;
+    app.seedFood("100");
+    REQUIRE(app.controller.addExpense("20", app.today, "Food"));
+    REQUIRE(app.controller.addExpense("5.005", app.today, "Transport"));
+    REQUIRE(app.controller.updateBudget(0, "Transport", "30", app.today, app.today.addDays(1)));
+
+    const auto &row = app.display.screens.back().budgets.front();
+    CHECK(row.dailyAllowance == "$12.4975/day");
+    CHECK(row.allowanceDetail.contains("$24.995"));
+}
+
 TEST_CASE("a budget amount update immediately changes its daily allowance") {
     AllowanceScreen app;
     app.seedFood();
