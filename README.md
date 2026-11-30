@@ -6,7 +6,7 @@ A native Qt Widgets and C++ walking skeleton for CSCI 187, built on the [course 
 
 - Set an initial amount, start date, end date, and category for each budget. To edit a budget, select it: the form fills with its saved values, and **Update budget** saves any changed category, amount, or dates.
 - View the combined budget total and each budget's amount per day.
-- View categories in the budget list, with each budget's spending and what is left (shown in red when it is over). Spending counts only expenses in that category and inside the budget's dates. Double-click a budget to see those expenses. When the window is too narrow for every column, the table hides Period and Planned per day instead of scrolling sideways or cutting them off; double-clicking a budget still shows both in its details.
+- View categories in the budget list, with each budget's spending and what is left (shown in red when it is over). Spending counts only expenses in that category and inside the budget's dates. Double-click a budget to see those expenses, its daily allowance, and its period details even in a narrow window.
 - Reject negative amounts and end dates before start dates in the model.
 - Record expenses with an amount and a date (today by default) in the GUI.
 - View total spending, remaining budget (negative when overspent), and a newest-first list of expenses.
@@ -22,6 +22,16 @@ The planned daily amount includes both the start and end dates.
 - **Duplicate budgets.** Adding a budget for a category that already has one in an overlapping time frame doesn't create a second budget. The app tells you about the existing budget and lets you update it, choose another category, or cancel.
 - **Expense categories.** You can give each expense one of the budget categories, and the expense list shows it in a Category column. Expenses saved before categories existed show as Uncategorized.
 - **Upgrade backup.** The first time the app opens and upgrades a version 1 data file, it first copies the file to `budget.sqlite.v1-backup.sqlite` in the same folder. If that name already exists, it uses a timestamped name instead. It never replaces an existing backup.
+
+## Daily spending allowance
+
+In **Budgets**, the daily allowance answers “How much per day is left if I spread my remaining budget through the end date?” It uses expenses in the same category from the start of that budget through today. Both today and the end date count. **Planned per day** uses the original allocation over the whole budget period.
+
+For example, if a $100 budget has $18.125 spent through today and five days left, its remaining balance is $81.875 and its allowance is **$16.375/day**. Hover over the allowance to see the balance and day count. A repeating result such as $10 divided by three is displayed as **≈ $3.33/day**, with the exact ratio in the tooltip. Very small positive repeating results show **< $0.01/day**. All recorded amounts retain fractional cents.
+
+**Home** shows a spending limit in whole cents, rounded down per active budget. It accounts for all recorded expenses in that budget’s period, including future-dated ones. In the example above, Home shows **$16.37/day** if no future expenses have been recorded. The amount used to calculate the allowance in Budgets includes those future expenses when their date arrives.
+
+Budgets identifies upcoming, ended, overspent, and overlapping periods. It refreshes after a budget or expense changes and when the local date changes while the app is open. This calculation reads existing records without adding new storage.
 
 ## Design diagrams
 
